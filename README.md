@@ -6,11 +6,35 @@ Thought → Action → Observation cycle. This is the same exercise rebuilt
 in Will's own stack — a LangGraph `StateGraph` — so the two approaches
 can be compared side by side. It is an ITC portfolio piece.
 
-**Honest labels: LOCAL ONLY · practice/simulated data · nothing
-deployed · NOT course submission material.** No LLM, no network calls,
+**Honest labels: LOCAL ONLY · practice/simulated data · not
+production · NOT course submission material.** No LLM, no network calls,
 no credentials. The "brain" is a deterministic rule-based planner, the
 same pattern as the rest of this repo: deterministic code owns every
 number; the planner only decides which tool runs next.
+
+## Status — honest labels
+
+- **Portfolio-grade demo — not production.** The Python app is not
+  hosted or deployed as a service. No client work, no revenue, no
+  offers: Alfred screens practice parcels and reports; it takes no
+  action in the world.
+- **Data:** practice/simulated parcels only — Will's SQL practice DB
+  inside his workspace; the identical six rows ship as
+  `fixtures/parcels.json`, so CI and fresh clones run the same data.
+- **Live demo:** the Muse Space "Alfred — LangGraph Twin Live Demo"
+  runs the same loop over the same six parcels as a browser demo
+  surface — a demo of this code, not a hosted deployment of it.
+- **Gate contract:** every run ends in a deterministic gate verdict
+  that can BLOCK with named reasons (`asking_above_mao`,
+  `parcel_not_found`, …). A PASS is a screening result only; any
+  real-world step requires a named human's approval. Alfred approves
+  nothing itself.
+- **Measured (Dec 27, 2026):** 13/13 pytest tests · 12/12 golden eval
+  cases — including the traps: a parcel that must block, an unknown
+  address, a step-capped run, and a traceability check that fails any
+  answer containing a number that doesn't trace to an observed fact ·
+  CI (ruff + bandit + pytest + eval) runs on every push — see the
+  Actions tab.
 
 ## Concept mapping — the course's "What is an Agent?" page → this build
 
@@ -63,10 +87,16 @@ conceptual guide):
 ## Run it
 
 ```bash
-cd ~/workspace/ai-engineer-roadmap/itc-langgraph-port
-.venv/bin/python alfred_twin/alfred.py                    # demo, prints the full trace
-.venv/bin/python -m pytest alfred_twin/test_alfred.py -v  # 9 tests
+pip install -r requirements.txt
+python alfred.py                    # demo, prints the full trace
+python -m pytest test_alfred.py -v  # 13 tests
+python eval/run_eval.py             # golden eval — 12 cases, exit 0 = all pass
 ```
+
+Data source: inside Will's workspace the tools read his practice DB
+(`~/workspace/sql-practice/practice.db`); anywhere else the default
+falls back to a temp DB built from `fixtures/parcels.json` — the same
+six practice rows. Set `ALFRED_DB_PATH` to point at another parcels DB.
 
 Demo task: *"What do we know about 1810 W Erie Ave, and what's the max
 allowable offer if repairs were $30,000?"* — Alfred looks the parcel up
@@ -78,8 +108,19 @@ the planner does no arithmetic of its own.
 ## Files
 
 - `alfred.py` — the StateGraph (think / act / observe / answer), the
-  two tools, the rule-based planner, trace printing, adapter fallback
-  if `langgraph` is not importable (`MODE` records which ran)
-- `test_alfred.py` — 9 tests: exact tool values, exact MAO math, trace
-  order, end-to-end demo, unknown-address honesty, step cap, mode check
-- `BUILD-REPORT-2026-12-23.md` — build record with verified test counts
+  two tools, the rule-based planner, the deterministic gate verdict,
+  trace printing, adapter fallback if `langgraph` is not importable
+  (`MODE` records which ran)
+- `test_alfred.py` — 13 tests: exact tool values, exact MAO math,
+  trace order, end-to-end demo, unknown-address honesty, step cap,
+  mode check, gate verdicts with named block reasons
+- `eval/golden_cases.json` + `eval/run_eval.py` — 12 golden cases
+  (incl. traps) with a per-answer traceability check
+- `fixtures/parcels.json` — the six practice parcels, identical to
+  Will's practice DB, so tests and eval run anywhere
+- `pyproject.toml` + `.github/workflows/ci.yml` — ruff (pinned
+  classic rule set), bandit, pytest, and the golden eval in CI
+- `BUILD-REPORT-2026-12-23.md` — original build record with verified
+  test counts
+- `FLAGSHIP-UPGRADE-2026-12-27.md` — the flagship-standard upgrade
+  record (gate contract, eval suite, CI)
