@@ -30,11 +30,24 @@ If the real `langgraph` package is importable, the graph is a real
 LangGraph StateGraph. If not, an adapter runner executes the identical
 state/nodes/edges deterministically. MODE records which one is in use;
 nothing in this file fakes a LangGraph run.
+
+Flagship gate contract: every run ends with a deterministic gate
+verdict (state["gate"]) that can BLOCK with named reasons. A PASS is a
+screening result only — Alfred approves nothing and takes no action;
+any offer or outreach requires a named human's approval outside this
+demo.
+
+Data: Will's practice DB when running inside his workspace; anywhere
+else, the identical six practice rows ship as fixtures/parcels.json
+and are loaded into a temp SQLite DB (see _default_db_path).
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import sqlite3
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 from typing import List, Optional, TypedDict
@@ -47,10 +60,52 @@ except Exception:  # pragma: no cover - exercised only without the package
     StateGraph = START = END = None
     MODE = "adapter"
 
-# Practice DB lives at ~/workspace/sql-practice/practice.db; this file is
-# ~/workspace/ai-engineer-roadmap/itc-langgraph-port/alfred_twin/alfred.py
-DEFAULT_DB_PATH = str(Path(__file__).resolve().parents[3]
-                      / "sql-practice" / "practice.db")
+# Practice DB lives at ~/workspace/sql-practice/practice.db when this
+# file runs inside Will's workspace (the port layout resolves it via
+# parents[3]). The published repo ships the same six practice rows as
+# fixtures/parcels.json, so anywhere else (CI, a fresh clone) the
+# default falls back to a temp SQLite DB built from that fixture —
+# identical rows, still practice / simulated data.
+_PRACTICE_DB_PATH = str(Path(__file__).resolve().parents[3]
+                        / "sql-practice" / "practice.db")
+_FIXTURE_JSON = (Path(__file__).resolve().parent / "fixtures"
+                 / "parcels.json")
+_FIXTURE_DB_PATH: Optional[str] = None
+
+
+def _fixture_db_path() -> str:
+    """Build (once) a temp SQLite DB from fixtures/parcels.json."""
+    global _FIXTURE_DB_PATH
+    if _FIXTURE_DB_PATH and Path(_FIXTURE_DB_PATH).exists():
+        return _FIXTURE_DB_PATH
+    rows = json.loads(_FIXTURE_JSON.read_text(encoding="utf-8"))
+    fd, path = tempfile.mkstemp(prefix="alfred-fixture-", suffix=".db")
+    os.close(fd)
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("CREATE TABLE parcels (id INTEGER, address TEXT, "
+                     "city TEXT, status TEXT, arv INTEGER, "
+                     "asking INTEGER)")
+        conn.executemany(
+            "INSERT INTO parcels VALUES (:id, :address, :city, "
+            ":status, :arv, :asking)", rows)
+        conn.commit()
+    finally:
+        conn.close()
+    _FIXTURE_DB_PATH = path
+    return path
+
+
+def _default_db_path() -> str:
+    env = os.environ.get("ALFRED_DB_PATH")
+    if env:
+        return env
+    if Path(_PRACTICE_DB_PATH).exists():
+        return _PRACTICE_DB_PATH
+    return _fixture_db_path()
+
+
+DEFAULT_DB_PATH = _default_db_path()
 
 MAX_STEPS = 6  # hard cap on act/observe cycles per run
 
@@ -97,7 +152,7 @@ TOOLS = {"parcel_lookup": parcel_lookup, "mao_check": mao_check}
 # repo's gate core reads caller turns with keyword rules. No LLM.
 
 _ADDRESS_RE = re.compile(
-    r"(\d+\s+(?:[NSEW]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+)*?\s+"
+    r"(\d+\s+(?:[NSEW]\s+)?[A-Za-z0-9]+(?:\s+[A-Za-z]+)*?\s+"
     r"(?:Ave|Avenue|St|Street|Blvd|Road|Rd|Drive|Dr|Lane|Ln))")
 _REPAIRS_RE = re.compile(r"repairs?\s+(?:were|of|at|=|:)?\s*\$?([\d,]+)",
                          re.IGNORECASE)
@@ -139,6 +194,7 @@ class AlfredState(TypedDict, total=False):
     # Output
     trace: List[dict]           # {"kind": Thought|Action|Observation|Final, "text": str}
     final_answer: str
+    gate: dict                  # deterministic screening verdict (gate_verdict)
     status: str                 # running | answered | capped
 
 
@@ -245,6 +301,33 @@ def observe_node(state: AlfredState) -> dict:
     return updates
 
 
+def gate_verdict(state: AlfredState) -> dict:
+    """Deterministic screening gate — the flagship contract. The gate
+    can BLOCK with named reasons, computed only from observed facts.
+    A PASS is a screening result only: Alfred approves nothing and
+    takes no action; any offer, outreach, or next step requires a
+    named human's approval outside this demo."""
+    base = {"requires_human_approval": True}
+    if not state.get("parcel_checked"):
+        return {**base, "verdict": "NOT_EVALUATED",
+                "reasons": ["no_address_parsed"]}
+    parcel = state.get("parcel") or {}
+    if not parcel.get("found"):
+        return {**base, "verdict": "BLOCKED",
+                "reasons": ["parcel_not_found"]}
+    if not state.get("mao_checked"):
+        return {**base, "verdict": "SCREENED",
+                "reasons": ["mao_not_computed_no_repairs_figure"]}
+    asking = parcel.get("asking")
+    if asking is None:
+        return {**base, "verdict": "SCREENED",
+                "reasons": ["asking_price_not_listed"]}
+    if asking > state["mao"]:
+        return {**base, "verdict": "BLOCKED",
+                "reasons": ["asking_above_mao"]}
+    return {**base, "verdict": "PASS", "reasons": []}
+
+
 def answer_node(state: AlfredState) -> dict:
     """Compose the final answer from observed facts only."""
     capped = state.get("steps", 0) >= state.get("max_steps", MAX_STEPS) \
@@ -285,7 +368,13 @@ def answer_node(state: AlfredState) -> dict:
                                "the MAO gate on these numbers.")
     if capped:
         answer += " (Stopped at the step cap.)"
-    return {"final_answer": answer,
+    gate = gate_verdict(state)
+    reasons = (", ".join(gate["reasons"]) if gate["reasons"]
+               else "no block reasons")
+    answer += (f" Gate verdict: {gate['verdict']} ({reasons}). "
+               "Alfred screens only — any offer or outreach needs a "
+               "named human's approval; Alfred approves nothing itself.")
+    return {"final_answer": answer, "gate": gate,
             "status": "capped" if capped else "answered",
             "trace": _trace(state, "Final", answer)}
 

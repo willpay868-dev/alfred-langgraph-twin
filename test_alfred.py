@@ -83,5 +83,34 @@ class TestLoop(unittest.TestCase):
         self.assertEqual(MAX_STEPS, 6)
 
 
+class TestGateVerdict(unittest.TestCase):
+    """Flagship gate contract: named block reasons, screening only,
+    no self-approval. Asserts on the gate dict in the returned state."""
+
+    def test_demo_parcel_blocked_with_named_reason(self):
+        s = run_task(DEMO_TASK)
+        self.assertEqual(s["gate"]["verdict"], "BLOCKED")
+        self.assertEqual(s["gate"]["reasons"], ["asking_above_mao"])
+        self.assertTrue(s["gate"]["requires_human_approval"])
+
+    def test_unknown_parcel_blocked_not_found(self):
+        s = run_task("What do we know about 999 Nowhere Rd, and what's "
+                     "the max allowable offer if repairs were $30,000?")
+        self.assertEqual(s["gate"]["verdict"], "BLOCKED")
+        self.assertEqual(s["gate"]["reasons"], ["parcel_not_found"])
+
+    def test_no_repairs_screened_not_passed(self):
+        s = run_task("What do we know about 1810 W Erie Ave?")
+        self.assertEqual(s["gate"]["verdict"], "SCREENED")
+        self.assertEqual(s["gate"]["reasons"],
+                         ["mao_not_computed_no_repairs_figure"])
+        self.assertFalse(s.get("mao_checked", False))
+
+    def test_gate_line_in_final_answer(self):
+        s = run_task(DEMO_TASK)
+        self.assertIn("Gate verdict: BLOCKED", s["final_answer"])
+        self.assertIn("approves nothing itself", s["final_answer"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

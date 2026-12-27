@@ -1,0 +1,10 @@
+# Ruff configuration — same pinned classic rule set as Will's other
+# flagship repos (cGMP Deviation Assistant, Voice-Gate). The code was
+# written against these rules; widening the set is a deliberate future
+# cleanup, not a silent CI change.
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E401"]
